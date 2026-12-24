@@ -38,11 +38,82 @@ jobs:
         shell: bash
         working-directory: ${{ env.PROJ }}
         run: |
-          python3 - <<'EOF'
-          import glob
-          p='android/app/src/main/AndroidManifest.xml'
-          s=open(p).read()
-          if 'android.permission.INTERNET' not in s:
-              s=s.replace('<application','<uses-permission android:name="android.permission.INTERNET"/>\n    <application',1)
-          if 'extractNativeLibs' not in s:
-              s=s.replace('<application','
+          sed -i 's/\x3capplication/\x3cuses-permission android:name="android.permission.INTERNET"\/\x3e\x3capplication android:extractNativeLibs="true"/' android/app/src/main/AndroidManifest.xml
+          sed -i 's/flutter.minSdkVersion/23/' android/app/build.gradle
+
+      - name: Build APK
+        shell: bash
+        working-directory: ${{ env.PROJ }}
+        run: |
+          flutter pub get 2>&1 | tee build.log
+          flutter build apk --release 2>&1 | tee -a build.log
+
+      - name: Show error
+        if: failure()
+        shell: bash
+        working-directory: ${{ env.PROJ }}
+        run: |
+          echo '### Ошибка сборки Android' >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          grep -n -i -E "error|failed|exception" build.log | tail -n 40 >> $GITHUB_STEP_SUMMARY || true
+          echo '```' >> $GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GriefVpn-apk
+          path: ${{ env.PROJ }}/build/app/outputs/flutter-apk/app-release.apk
+
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack project
+        shell: pwsh
+        run: |
+          Expand-Archive -Force griefvpn_app.zip .
+          $f = Get-ChildItem -Recurse -Filter pubspec.yaml | Where-Object { $_.FullName -notmatch 'build' } | Select-Object -First 1
+          "PROJ=$($f.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.24.5
+          channel: stable
+          cache: true
+
+      - name: Create Windows folder
+        shell: bash
+        working-directory: ${{ env.PROJ }}
+        run: flutter create --platforms=windows --project-name griefvpn .
+
+      - name: Build Windows
+        shell: bash
+        working-directory: ${{ env.PROJ }}
+        run: |
+          flutter pub get 2>&1 | tee build.log
+          flutter build windows --release 2>&1 | tee -a build.log
+
+      - name: Show error
+        if: failure()
+        shell: bash
+        working-directory: ${{ env.PROJ }}
+        run: |
+          echo '### Ошибка сборки Windows' >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          grep -n -i -E "error|failed|exception" build.log | tail -n 40 >> $GITHUB_STEP_SUMMARY || true
+          echo '```' >> $GITHUB_STEP_SUMMARY
+
+      - name: Add Xray core and zip
+        shell: pwsh
+        working-directory: ${{ env.PROJ }}
+        run: |
+          Invoke-WebRequest https://github.com/XTLS/Xray-core/releases/latest/download/Xray-windows-64.zip -OutFile xray.zip
+          Expand-Archive xray.zip xray
+          $r = "build\windows\x64\runner\Release"
+          Copy-Item xray\xray.exe, xray\geoip.dat, xray\geosite.dat $r
+          Compress-Archive -Path "$r\*" -DestinationPath GriefVpn-windows.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GriefVpn-windows
+          path: ${{ env.PROJ }}/GriefVpn-windows.zip
